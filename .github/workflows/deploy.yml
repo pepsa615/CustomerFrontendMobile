@@ -34,4 +34,10 @@ jobs:
       - name: Publish EAS update
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        if: ${{ env.EXPO_TOKEN != '' }}
         run: npx eas-cli update --channel ${{ (github.ref == 'refs/heads/main' || inputs.environment == 'production') && 'production' || 'preview' }} --message "${{ github.sha }}" --non-interactive
+      - name: Report skipped EAS publish
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        if: ${{ env.EXPO_TOKEN == '' }}
+        run: echo "EAS publish skipped because EXPO_TOKEN is not configured for this environment."
