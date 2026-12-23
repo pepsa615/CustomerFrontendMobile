@@ -17,6 +17,7 @@ import {
 import { WalletFlowHeader } from './components/wallet-flow-header';
 import { WalletPickerSheet } from './components/wallet-picker-sheet';
 import { PaymentReview } from './components/payment-review';
+import { NARRATION_MAX_LENGTH, normalizeNarration } from './narration';
 
 type Kind = 'transfer' | 'airtime' | 'data' | 'electricity' | 'cable-tv';
 const titles: Record<Kind, string> = {
@@ -42,6 +43,7 @@ export function PaymentScreen() {
   const [provider, setProvider] = useState('');
   const [providerName, setProviderName] = useState('');
   const [amount, setAmount] = useState('');
+  const [narration, setNarration] = useState('');
   const [pin, setPin] = useState('');
   const [nin, setNin] = useState('');
   const [needsNin, setNeedsNin] = useState(false);
@@ -213,6 +215,7 @@ export function PaymentScreen() {
             accountName,
             bankName,
             amount: Number(amount),
+            narration: normalizeNarration(narration),
             pin,
             saveBeneficiary: save,
           },
@@ -299,12 +302,18 @@ export function PaymentScreen() {
   }
 
   if (step === 'review') {
+    const reviewNarration = transfer
+      ? normalizeNarration(narration)
+      : undefined;
     const rows = transfer
       ? [
           { label: 'Recipient', value: accountName },
           { label: 'Account number', value: account },
           { label: 'Bank', value: bankName },
           { label: 'Amount', value: amount },
+          ...(reviewNarration
+            ? [{ label: 'Narration', value: reviewNarration }]
+            : []),
         ]
       : bill
         ? [
@@ -511,6 +520,15 @@ export function PaymentScreen() {
         onChangeText={setAmount}
         placeholder="Enter Amount in Figure"
       />
+      {transfer ? (
+        <Input
+          accessibilityLabel="Narration (optional)"
+          maxLength={NARRATION_MAX_LENGTH}
+          value={narration}
+          onChangeText={setNarration}
+          placeholder="What's this for? (optional)"
+        />
+      ) : null}
       {needsNin ? (
         <Input
           accessibilityLabel="NIN"
