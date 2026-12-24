@@ -1,4 +1,7 @@
 import { apiRequest } from '@/api/client';
+import type { InterstateServiceType } from './interstate-service-type';
+
+export type { InterstateServiceType };
 export type OrderStatus =
   | 'DRAFT'
   | 'QUOTED'
@@ -27,6 +30,7 @@ export type Order = {
   paymentStatus: string;
   deliveryType: string;
   mobilityMethod?: string;
+  interstateServiceType?: InterstateServiceType;
   orderKind: 'STANDARD' | 'LARGE_COURIER';
   pickup: Address;
   delivery: Address;
@@ -39,6 +43,8 @@ export type Order = {
 export type QuoteInput = {
   deliveryType: string;
   mobilityMethod?: string;
+  /** Interstate only; omitted for last-mile. Priced by BAS server-side. */
+  interstateServiceType?: InterstateServiceType;
   pickup: ProviderAddress;
   delivery: ProviderAddress;
   parcel: {
@@ -52,6 +58,8 @@ export type QuoteInput = {
 };
 export type QuickQuoteInput = {
   mobilityMethod?: string;
+  /** Interstate only; omitted for last-mile. Priced by BAS server-side. */
+  interstateServiceType?: InterstateServiceType;
   pickup: {
     placeId?: string;
     address: string;
@@ -76,7 +84,12 @@ export type QuickQuoteInput = {
 };
 export type OrderDetailsPatch = Partial<
   Pick<QuoteInput, 'pickup' | 'delivery' | 'parcel'>
-> & { pickupLandmark?: string; deliveryLandmark?: string };
+> & {
+  pickupLandmark?: string;
+  deliveryLandmark?: string;
+  /** Interstate only; omitted for last-mile. Priced by BAS server-side. */
+  interstateServiceType?: InterstateServiceType;
+};
 type ProviderAddress = {
   placeId?: string;
   address: string;

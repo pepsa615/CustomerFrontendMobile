@@ -18,6 +18,16 @@ import {
   type QuickQuoteInput,
   type QuoteInput,
 } from '@/features/orders/api';
+import {
+  DEFAULT_INTERSTATE_SERVICE_TYPE,
+  interstateServiceTypeField,
+  interstateServiceTypeOption,
+  isDeliveryOptionUnavailable,
+  isInterstateDeliveryType,
+  orderRequestErrorMessage,
+  type InterstateServiceType,
+} from '@/features/orders/interstate-service-type';
+import { InterstateServiceTypeSelector } from '@/features/orders/interstate-service-type-selector';
 
 type Step = 'schedule' | 'pickup' | 'delivery' | 'item' | 'summary' | 'pay';
 const defaults: {
@@ -64,6 +74,8 @@ export default function NewOrderScreen() {
   const [selected, setSelected] = useState({ pickup: false, delivery: false });
   const [terms, setTerms] = useState(false);
   const [returnOrder, setReturnOrder] = useState(false);
+  const [interstateServiceType, setInterstateServiceType] =
+    useState<InterstateServiceType>(DEFAULT_INTERSTATE_SERVICE_TYPE);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [photo, setPhoto] = useState('');
@@ -121,6 +133,14 @@ export default function NewOrderScreen() {
     terms &&
     (!date || time) &&
     (interstate || quick.mobilityMethod);
+  function changeInterstateServiceType(next: InterstateServiceType) {
+    if (next === interstateServiceType) return;
+    setInterstateServiceType(next);
+    // A quote priced for another service type is stale: drop it so Continue
+    // re-quotes with the new selection instead of paying the old amount.
+    setOrder(undefined);
+    setError('');
+  }
   const titles: Record<Step, string> = {
     schedule: 'Delivery Request',
     pickup: 'Pickup Details',
@@ -137,6 +157,7 @@ export default function NewOrderScreen() {
       const payload = {
         ...quick,
         mobilityMethod: interstate ? undefined : quick.mobilityMethod,
+        ...interstateServiceTypeField(interstate, interstateServiceType),
         returnOrder,
         termsAccepted: true as const,
         scheduledAt:
@@ -148,13 +169,16 @@ export default function NewOrderScreen() {
         ...d,
         deliveryType: result.deliveryType,
         mobilityMethod: result.mobilityMethod,
+        interstateServiceType: interstate ? interstateServiceType : undefined,
         pickup: { ...d.pickup, ...payload.pickup },
         delivery: { ...d.delivery, ...payload.delivery },
         parcel: { ...d.parcel, category: payload.parcel.category },
       }));
       setStep('pickup');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Quote failed');
+      // Unoffered service type: show the backend's specific message and stay
+      // here so the user can pick another type; never switch silently.
+      setError(orderRequestErrorMessage(cause, 'Quote failed'));
     } finally {
       setBusy(false);
     }
@@ -170,13 +194,19 @@ export default function NewOrderScreen() {
         parcel: details.parcel,
         pickupLandmark: details.pickup.landmark,
         deliveryLandmark: details.delivery.landmark,
+        ...interstateServiceTypeField(
+          isInterstateDeliveryType(order.deliveryType) ||
+            isInterstateDeliveryType(details.deliveryType),
+          interstateServiceType,
+        ),
       });
       setOrder(updated);
       setStep('summary');
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : 'Could not save details',
-      );
+      setError(orderRequestErrorMessage(cause, 'Could not save details'));
+      // Unoffered service type: return to the selector so the user can pick
+      // another type and re-quote; never switch silently.
+      if (isDeliveryOptionUnavailable(cause)) setStep('schedule');
     } finally {
       setBusy(false);
     }
@@ -325,9 +355,15 @@ export default function NewOrderScreen() {
             </View>
           </View>
           {interstate ? (
-            <Alert>
-              Interstate delivery detected. Vehicle selection is not required.
-            </Alert>
+            <>
+              <Alert>
+                Interstate delivery detected. Vehicle selection is not required.
+              </Alert>
+              <InterstateServiceTypeSelector
+                value={interstateServiceType}
+                onChange={changeInterstateServiceType}
+              />
+            </>
           ) : (
             <VehicleChoice
               items={
@@ -690,7 +726,15 @@ function Summary({
           ? 'Last-mile Delivery'
           : 'Interstate Delivery'}
         {order.mobilityMethod ? ` · ${order.mobilityMethod}` : ''}
+        {details.interstateServiceType
+          ? ` · ${interstateServiceTypeOption(details.interstateServiceType).label}`
+          : ''}
       </Text>
+      {details.interstateServiceType ? (
+        <Text className="text-muted-light">
+          {interstateServiceTypeOption(details.interstateServiceType).promise}
+        </Text>
+      ) : null}
       <Text className="text-foreground-light dark:text-foreground-dark">
         {order.distanceKm ?? '—'} km ·{' '}
         {order.durationSeconds
