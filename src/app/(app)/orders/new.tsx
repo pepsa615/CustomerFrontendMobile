@@ -19,15 +19,14 @@ import {
   type QuoteInput,
 } from '@/features/orders/api';
 import {
-  DEFAULT_INTERSTATE_SERVICE_TYPE,
-  interstateServiceTypeField,
-  interstateServiceTypeOption,
-  isDeliveryOptionUnavailable,
+  DEFAULT_DELIVERY_OPTION,
+  deliveryOptionField,
+  deliveryOptionChoice,
   isInterstateDeliveryType,
   orderRequestErrorMessage,
-  type InterstateServiceType,
-} from '@/features/orders/interstate-service-type';
-import { InterstateServiceTypeSelector } from '@/features/orders/interstate-service-type-selector';
+  type DeliveryOption,
+} from '@/features/orders/delivery-option';
+import { DeliveryOptionSelector } from '@/features/orders/delivery-option-selector';
 
 type Step = 'schedule' | 'pickup' | 'delivery' | 'item' | 'summary' | 'pay';
 const defaults: {
@@ -74,8 +73,9 @@ export default function NewOrderScreen() {
   const [selected, setSelected] = useState({ pickup: false, delivery: false });
   const [terms, setTerms] = useState(false);
   const [returnOrder, setReturnOrder] = useState(false);
-  const [interstateServiceType, setInterstateServiceType] =
-    useState<InterstateServiceType>(DEFAULT_INTERSTATE_SERVICE_TYPE);
+  const [deliveryOption, setDeliveryOption] = useState<DeliveryOption>(
+    DEFAULT_DELIVERY_OPTION,
+  );
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [photo, setPhoto] = useState('');
@@ -100,6 +100,7 @@ export default function NewOrderScreen() {
       dimensionsCm: { length: 2, width: 3, height: 2 },
       handling: 'GENERAL',
       insuranceConsent: false,
+      declaredValue: undefined,
     },
   });
   useEffect(() => {
@@ -109,8 +110,10 @@ export default function NewOrderScreen() {
         .then((nextOptions) => {
           setOptions(nextOptions);
           setQuick((current) => {
-            const allowed = nextOptions.vehiclesByCategory?.[current.parcel.category];
-            return allowed?.length && !allowed.includes(current.mobilityMethod ?? '')
+            const allowed =
+              nextOptions.vehiclesByCategory?.[current.parcel.category];
+            return allowed?.length &&
+              !allowed.includes(current.mobilityMethod ?? '')
               ? { ...current, mobilityMethod: allowed[0] }
               : current;
           });
@@ -133,11 +136,11 @@ export default function NewOrderScreen() {
     terms &&
     (!date || time) &&
     (interstate || quick.mobilityMethod);
-  function changeInterstateServiceType(next: InterstateServiceType) {
-    if (next === interstateServiceType) return;
-    setInterstateServiceType(next);
-    // A quote priced for another service type is stale: drop it so Continue
-    // re-quotes with the new selection instead of paying the old amount.
+  function changeDeliveryOption(next: DeliveryOption) {
+    if (next === deliveryOption) return;
+    setDeliveryOption(next);
+    // A quote priced for another delivery option is stale: drop it so
+    // Continue re-quotes with the new selection instead of paying the old.
     setOrder(undefined);
     setError('');
   }
@@ -157,7 +160,7 @@ export default function NewOrderScreen() {
       const payload = {
         ...quick,
         mobilityMethod: interstate ? undefined : quick.mobilityMethod,
-        ...interstateServiceTypeField(interstate, interstateServiceType),
+        ...deliveryOptionField(interstate, deliveryOption),
         returnOrder,
         termsAccepted: true as const,
         scheduledAt:
@@ -169,15 +172,15 @@ export default function NewOrderScreen() {
         ...d,
         deliveryType: result.deliveryType,
         mobilityMethod: result.mobilityMethod,
-        interstateServiceType: interstate ? interstateServiceType : undefined,
+        deliveryOption: interstate ? deliveryOption : undefined,
         pickup: { ...d.pickup, ...payload.pickup },
         delivery: { ...d.delivery, ...payload.delivery },
         parcel: { ...d.parcel, category: payload.parcel.category },
       }));
       setStep('pickup');
     } catch (cause) {
-      // Unoffered service type: show the backend's specific message and stay
-      // here so the user can pick another type; never switch silently.
+      // Interstate pricing outcomes carry a clean backend message; stay
+      // here so the user can adjust instead of dead-ending.
       setError(orderRequestErrorMessage(cause, 'Quote failed'));
     } finally {
       setBusy(false);
@@ -185,28 +188,55 @@ export default function NewOrderScreen() {
   }
   async function saveItem() {
     if (!accessToken || !order) return;
+    const interstateOrder =
+      isInterstateDeliveryType(order.deliveryType) ||
+      isInterstateDeliveryType(details.deliveryType);
+    if (interstateOrder && details.parcel.declaredValue === undefined) {
+      setError(
+        'Enter the declared value of your parcel (enter 0 if it has no declared value).',
+      );
+      return;
+    }
     setBusy(true);
     setError('');
     try {
+      // Interstate price depends on actual weight, declared value and the
+      // hub/doorstep choice, none of which the quick quote knew: price a
+      // fresh full quote instead of patching details onto the estimate.
+      if (interstateOrder) {
+        const quoted = await ordersApi.quote(accessToken, {
+          ...details,
+          deliveryType: 'interstate',
+          mobilityMethod: undefined,
+          deliveryOption,
+          returnOrder,
+          termsAccepted: true,
+          scheduledAt:
+            date && time
+              ? new Date(`${date}T${time}`).toISOString()
+              : undefined,
+        });
+        setOrder(quoted);
+        if (quoted.interstateBreakdown?.hubCollectionOnly) {
+          setDeliveryOption('hub');
+        }
+        setStep('summary');
+        return;
+      }
       const updated = await ordersApi.updateDetails(accessToken, order.id, {
         pickup: details.pickup,
         delivery: details.delivery,
         parcel: details.parcel,
         pickupLandmark: details.pickup.landmark,
         deliveryLandmark: details.delivery.landmark,
-        ...interstateServiceTypeField(
-          isInterstateDeliveryType(order.deliveryType) ||
-            isInterstateDeliveryType(details.deliveryType),
-          interstateServiceType,
-        ),
+        ...deliveryOptionField(interstateOrder, deliveryOption),
       });
       setOrder(updated);
       setStep('summary');
     } catch (cause) {
+      // Bulk threshold / unavailable route / missing declared value: the
+      // backend message is clean and actionable; stay on this step.
       setError(orderRequestErrorMessage(cause, 'Could not save details'));
-      // Unoffered service type: return to the selector so the user can pick
-      // another type and re-quote; never switch silently.
-      if (isDeliveryOptionUnavailable(cause)) setStep('schedule');
     } finally {
       setBusy(false);
     }
@@ -320,7 +350,8 @@ export default function NewOrderScreen() {
                 ...quick,
                 parcel: { category },
                 mobilityMethod:
-                  allowed?.length && !allowed.includes(quick.mobilityMethod ?? '')
+                  allowed?.length &&
+                  !allowed.includes(quick.mobilityMethod ?? '')
                     ? allowed[0]
                     : quick.mobilityMethod,
               });
@@ -359,9 +390,9 @@ export default function NewOrderScreen() {
               <Alert>
                 Interstate delivery detected. Vehicle selection is not required.
               </Alert>
-              <InterstateServiceTypeSelector
-                value={interstateServiceType}
-                onChange={changeInterstateServiceType}
+              <DeliveryOptionSelector
+                value={deliveryOption}
+                onChange={changeDeliveryOption}
               />
             </>
           ) : (
@@ -445,6 +476,38 @@ export default function NewOrderScreen() {
             accessibilityLabel="Dimension (L × W × H)"
             value={`${details.parcel.dimensionsCm.length} x ${details.parcel.dimensionsCm.width} x ${details.parcel.dimensionsCm.height}`}
           />
+          {isInterstateDeliveryType(details.deliveryType) ? (
+            <>
+              <DeliveryOptionSelector
+                value={deliveryOption}
+                onChange={changeDeliveryOption}
+                hubOnly={order?.interstateBreakdown?.hubCollectionOnly}
+              />
+              <Input
+                accessibilityLabel="Declared value (NGN)"
+                keyboardType="decimal-pad"
+                placeholder="Declared value (NGN) — enter 0 if none"
+                value={
+                  details.parcel.declaredValue === undefined
+                    ? ''
+                    : String(details.parcel.declaredValue)
+                }
+                onChangeText={(value) =>
+                  setDetails({
+                    ...details,
+                    parcel: {
+                      ...details.parcel,
+                      declaredValue:
+                        value === '' ? undefined : Math.max(0, Number(value)),
+                    },
+                  })
+                }
+              />
+              <Text className="text-xs text-muted-light dark:text-muted-dark">
+                Insurance is charged at 1% of the declared value.
+              </Text>
+            </>
+          ) : null}
           <Choice
             label="Handling"
             items={options.handlingModes}
@@ -726,14 +789,62 @@ function Summary({
           ? 'Last-mile Delivery'
           : 'Interstate Delivery'}
         {order.mobilityMethod ? ` · ${order.mobilityMethod}` : ''}
-        {details.interstateServiceType
-          ? ` · ${interstateServiceTypeOption(details.interstateServiceType).label}`
+        {details.deliveryOption
+          ? ` · ${deliveryOptionChoice(details.deliveryOption).label}`
           : ''}
       </Text>
-      {details.interstateServiceType ? (
+      {details.deliveryOption ? (
         <Text className="text-muted-light">
-          {interstateServiceTypeOption(details.interstateServiceType).promise}
+          {
+            deliveryOptionChoice(order.deliveryOption ?? details.deliveryOption)
+              .promise
+          }
         </Text>
+      ) : null}
+      {order.interstateBreakdown ? (
+        <View className="gap-1">
+          {order.interstateBreakdown.pricePerKg !== undefined ? (
+            <Text className="text-muted-light">
+              Price per kg:{' '}
+              {money({
+                currency: order.amount.currency,
+                minorUnits: Math.round(
+                  order.interstateBreakdown.pricePerKg * 100,
+                ),
+              })}
+            </Text>
+          ) : null}
+          {order.interstateBreakdown.deliveryOption === 'last_mile' &&
+          order.interstateBreakdown.lastMileCharge !== undefined ? (
+            <Text className="text-muted-light">
+              Last-mile charge:{' '}
+              {money({
+                currency: order.amount.currency,
+                minorUnits: Math.round(
+                  order.interstateBreakdown.lastMileCharge * 100,
+                ),
+              })}
+            </Text>
+          ) : null}
+          {order.interstateBreakdown.insuranceCharge !== undefined ? (
+            <Text className="text-muted-light">
+              Insurance (1%):{' '}
+              {money({
+                currency: order.amount.currency,
+                minorUnits: Math.round(
+                  order.interstateBreakdown.insuranceCharge * 100,
+                ),
+              })}
+            </Text>
+          ) : null}
+          {order.interstateBreakdown.hubCollectionOnly ||
+          order.interstateMessage ? (
+            <Alert>
+              {order.interstateMessage ??
+                'This parcel is hub-collection only: the recipient collects it at a Pepsa hub.'}
+            </Alert>
+          ) : null}
+        </View>
       ) : null}
       <Text className="text-foreground-light dark:text-foreground-dark">
         {order.distanceKm ?? '—'} km ·{' '}
@@ -755,7 +866,7 @@ function Summary({
       </Text>
       {large ? (
         <Alert>
-          This parcel is above 100 kg and has been saved as a Large Courier
+          This parcel is 100 kg or above and has been saved as a Large Courier
           draft for PEPSA follow-up. No payment or dispatch will occur now.
         </Alert>
       ) : (

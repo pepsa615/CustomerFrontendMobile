@@ -25,15 +25,16 @@ beforeEach(() => {
   mockedApiRequest.mockResolvedValue({ id: 'order-1' });
 });
 
-describe('interstate service type payloads', () => {
-  it('sends interstateServiceType in the quick quote payload', async () => {
+describe('interstate delivery option payloads (v4)', () => {
+  it('sends deliveryOption and declaredValue in the quick quote payload', async () => {
     await ordersApi.quickQuote('token', {
       pickup: place,
       delivery: destination,
       parcel: { category: 'Mail and small parcel' },
       returnOrder: false,
       termsAccepted: true,
-      interstateServiceType: 'prime_package',
+      deliveryOption: 'last_mile',
+      declaredValue: 50000,
     });
     expect(mockedApiRequest).toHaveBeenCalledWith(
       '/orders/quotes/quick',
@@ -43,13 +44,15 @@ describe('interstate service type payloads', () => {
     const body = JSON.parse(
       (mockedApiRequest.mock.calls[0][2] as { body: string }).body,
     ) as Record<string, unknown>;
-    expect(body.interstateServiceType).toBe('prime_package');
+    expect(body.deliveryOption).toBe('last_mile');
+    expect(body.declaredValue).toBe(50000);
+    expect(body).not.toHaveProperty('interstateServiceType');
     expect(body.mobilityMethod).toBeUndefined();
   });
 
-  it('sends interstateServiceType in the order details payload', async () => {
+  it('sends deliveryOption in the order details payload', async () => {
     await ordersApi.updateDetails('token', 'order-1', {
-      interstateServiceType: 'prime_express',
+      deliveryOption: 'hub',
     });
     expect(mockedApiRequest).toHaveBeenCalledWith(
       '/orders/order-1/details',
@@ -59,7 +62,7 @@ describe('interstate service type payloads', () => {
     const body = JSON.parse(
       (mockedApiRequest.mock.calls[0][2] as { body: string }).body,
     ) as Record<string, unknown>;
-    expect(body).toEqual({ interstateServiceType: 'prime_express' });
+    expect(body).toEqual({ deliveryOption: 'hub' });
   });
 
   it('leaves last-mile payloads without the field', async () => {
@@ -74,7 +77,7 @@ describe('interstate service type payloads', () => {
     const body = JSON.parse(
       (mockedApiRequest.mock.calls[0][2] as { body: string }).body,
     ) as Record<string, unknown>;
-    expect(body).not.toHaveProperty('interstateServiceType');
+    expect(body).not.toHaveProperty('deliveryOption');
     expect(body.mobilityMethod).toBe('motorcycle');
   });
 });

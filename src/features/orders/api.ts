@@ -1,7 +1,18 @@
 import { apiRequest } from '@/api/client';
-import type { InterstateServiceType } from './interstate-service-type';
+import type { DeliveryOption } from './delivery-option';
 
-export type { InterstateServiceType };
+export type { DeliveryOption };
+export type InterstateBreakdown = {
+  deliveryOption?: DeliveryOption;
+  hubCollectionOnly?: boolean;
+  interstateMessage?: string;
+  lastMileCharge?: number;
+  pricePerKg?: number;
+  originZone?: string;
+  destinationZone?: string;
+  baseCharge?: number;
+  insuranceCharge?: number;
+};
 export type OrderStatus =
   | 'DRAFT'
   | 'QUOTED'
@@ -30,11 +41,18 @@ export type Order = {
   paymentStatus: string;
   deliveryType: string;
   mobilityMethod?: string;
-  interstateServiceType?: InterstateServiceType;
+  deliveryOption?: DeliveryOption;
+  interstateBreakdown?: InterstateBreakdown;
+  interstateMessage?: string;
   orderKind: 'STANDARD' | 'LARGE_COURIER';
   pickup: Address;
   delivery: Address;
-  parcel: { category: string };
+  parcel: {
+    category: string;
+    declaredValue?: number;
+    weightKg?: number;
+    dimensionsCm?: { length: number; width: number; height: number };
+  };
   amount: { currency: string; minorUnits: number };
   distanceKm?: number;
   durationSeconds?: number;
@@ -43,8 +61,8 @@ export type Order = {
 export type QuoteInput = {
   deliveryType: string;
   mobilityMethod?: string;
-  /** Interstate only; omitted for last-mile. Priced by BAS server-side. */
-  interstateServiceType?: InterstateServiceType;
+  /** Interstate only (v4 hub vs doorstep); omitted for last-mile. */
+  deliveryOption?: DeliveryOption;
   pickup: ProviderAddress;
   delivery: ProviderAddress;
   parcel: {
@@ -54,12 +72,19 @@ export type QuoteInput = {
     dimensionsCm: { length: number; width: number; height: number };
     handling: string;
     insuranceConsent?: boolean;
+    declaredValue?: number;
   };
+  scheduledAt?: string;
+  returnOrder?: boolean;
+  termsAccepted?: true;
+  packageImageAssetId?: string;
 };
 export type QuickQuoteInput = {
   mobilityMethod?: string;
-  /** Interstate only; omitted for last-mile. Priced by BAS server-side. */
-  interstateServiceType?: InterstateServiceType;
+  /** Interstate only (v4 hub vs doorstep); omitted for last-mile. */
+  deliveryOption?: DeliveryOption;
+  /** Declared value (NGN) for interstate insurance; 0 allowed. */
+  declaredValue?: number;
   pickup: {
     placeId?: string;
     address: string;
@@ -76,7 +101,12 @@ export type QuickQuoteInput = {
     country?: string;
     landmark?: string;
   };
-  parcel: { category: string };
+  parcel: {
+    category: string;
+    declaredValue?: number;
+    weightKg?: number;
+    dimensionsCm?: { length: number; width: number; height: number };
+  };
   scheduledAt?: string;
   returnOrder: boolean;
   termsAccepted: true;
@@ -87,8 +117,8 @@ export type OrderDetailsPatch = Partial<
 > & {
   pickupLandmark?: string;
   deliveryLandmark?: string;
-  /** Interstate only; omitted for last-mile. Priced by BAS server-side. */
-  interstateServiceType?: InterstateServiceType;
+  /** Interstate only (v4 hub vs doorstep); omitted for last-mile. */
+  deliveryOption?: DeliveryOption;
 };
 type ProviderAddress = {
   placeId?: string;
