@@ -156,10 +156,7 @@ export function PaymentScreen() {
   }, [accessToken, transfer, scope]);
 
   useEffect(() => {
-    if (!accessToken || !transfer || !(Number(amount) > 0)) {
-      setFeeQuote(null);
-      return;
-    }
+    if (!accessToken || !transfer || !(Number(amount) > 0)) return;
     const timer = setTimeout(
       () =>
         walletApi
@@ -320,7 +317,7 @@ export function PaymentScreen() {
           { label: 'Account number', value: account },
           { label: 'Bank', value: bankName },
           { label: 'Amount', value: amount },
-          ...(feeQuote
+          ...(feeQuote && Number(feeQuote.amount) === Number(amount)
             ? [
                 { label: 'Transfer fee', value: feeQuote.fee },
                 ...(Number(feeQuote.levy) > 0
