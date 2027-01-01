@@ -48,6 +48,15 @@ export type TransactionReadiness = {
   phoneVerified: boolean;
   pinSet: boolean;
   transactionReady: boolean;
+  ninVerified?: boolean;
+};
+export type TransferFeeQuote = {
+  amount: string;
+  fee: string;
+  levy: string;
+  totalFee: string;
+  total: string;
+  currency: string;
 };
 export type WalletLoyalty = {
   enabled: boolean;
@@ -69,6 +78,11 @@ export const walletApi = {
   beneficiaries: (token: string) =>
     apiRequest<Beneficiary[]>('/wallet/beneficiaries', token),
   banks: (token: string) => apiRequest<Bank[]>('/wallet/banks', token),
+  transferFeeQuote: (token: string, amount: number) =>
+    apiRequest<TransferFeeQuote>(
+      `/wallet/transfers/fee-quote?amount=${encodeURIComponent(amount)}`,
+      token,
+    ),
   resolve: (token: string, body: unknown) =>
     apiRequest<{
       accountNumber: string;

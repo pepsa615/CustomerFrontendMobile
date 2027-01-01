@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { router, useLocalSearchParams, type Href } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,9 +11,11 @@ import {
   type Bank,
   type Beneficiary,
   type TransactionReadiness,
+  type TransferFeeQuote,
   type WalletLoyalty,
   type WalletTransaction,
 } from './api';
+import { needsNinCapture, needsTransactionSetup } from './transaction-gate';
 import { WalletFlowHeader } from './components/wallet-flow-header';
 import { WalletPickerSheet } from './components/wallet-picker-sheet';
 import { PaymentReview } from './components/payment-review';
@@ -59,6 +61,7 @@ export function PaymentScreen() {
   const [productId, setProductId] = useState('');
   const [validationReference, setValidationReference] = useState('');
   const [loyalty, setLoyalty] = useState<WalletLoyalty | null>(null);
+  const [feeQuote, setFeeQuote] = useState<TransferFeeQuote | null>(null);
   const [balance, setBalance] = useState('0');
   const [billers, setBillers] = useState<{ id: string; name: string }[]>([]);
   const [picker, setPicker] = useState<
@@ -87,7 +90,10 @@ export function PaymentScreen() {
 
   useEffect(() => {
     if (!accessToken) return;
-    void walletApi.readiness(accessToken).then(setReadiness);
+    void walletApi.readiness(accessToken).then((value) => {
+      setReadiness(value);
+      if (needsNinCapture(value)) setNeedsNin(true);
+    });
     void walletApi
       .overview(accessToken)
       .then((w) => setBalance(w.availableBalance));
@@ -150,6 +156,22 @@ export function PaymentScreen() {
   }, [accessToken, transfer, scope]);
 
   useEffect(() => {
+    if (!accessToken || !transfer || !(Number(amount) > 0)) {
+      setFeeQuote(null);
+      return;
+    }
+    const timer = setTimeout(
+      () =>
+        walletApi
+          .transferFeeQuote(accessToken, Number(amount))
+          .then(setFeeQuote)
+          .catch(() => setFeeQuote(null)),
+      300,
+    );
+    return () => clearTimeout(timer);
+  }, [accessToken, transfer, amount]);
+
+  useEffect(() => {
     if (!accessToken || effectiveKind !== 'data' || phone.length !== 11) return;
     void walletApi.plans(accessToken, phone).then(setPlans);
   }, [accessToken, effectiveKind, phone]);
@@ -204,8 +226,7 @@ export function PaymentScreen() {
       let result: WalletTransaction;
       const key = crypto.randomUUID();
       if (transfer) {
-        if (scope === 'external' && needsNin)
-          await walletApi.saveNin(accessToken, nin);
+        if (needsNin) await walletApi.saveNin(accessToken, nin);
         result = await walletApi.transfer(
           accessToken,
           scope,
@@ -252,7 +273,7 @@ export function PaymentScreen() {
       if (api.code === 'NIN_REQUIRED') {
         setNeedsNin(true);
         setStep('form');
-        setError('Enter your NIN to continue this external transfer.');
+        setError('Enter your NIN to continue this transfer.');
       } else setError(api.message ?? 'Payment could not be completed');
     } finally {
       setLoading(false);
@@ -261,6 +282,7 @@ export function PaymentScreen() {
 
   const canContinue =
     Number(amount) > 0 &&
+    (!needsNin || nin.length === 11) &&
     (transfer
       ? account.length === 10 &&
         Boolean(accountName) &&
@@ -271,22 +293,9 @@ export function PaymentScreen() {
           ? phone.length === 11 && Boolean(productId)
           : phone.length === 11);
 
-  if (readiness && !readiness.kycComplete) {
-    return (
-      <ScrollView contentContainerClassName="gap-4 px-5 pb-10 pt-14">
-        <Card className="gap-4">
-          <Text className="text-lg font-bold">Verify your identity</Text>
-          <Text className="text-muted-light dark:text-muted-dark">
-            Complete KYC before your first transfer or bill payment.
-          </Text>
-          <Button onPress={() => router.push('/(app)/kyc' as Href)}>
-            Start verification
-          </Button>
-        </Card>
-      </ScrollView>
-    );
-  }
-  if (readiness && (!readiness.phoneVerified || !readiness.pinSet)) {
+  // Mirror the web gate: phone + PIN only. Selfie/GPS KYC (kycComplete)
+  // never blocks; a missing NIN is captured in-flow below, both scopes.
+  if (needsTransactionSetup(readiness)) {
     return (
       <ScrollView contentContainerClassName="gap-4 px-5 pb-10 pt-14">
         <Card className="gap-4">
@@ -311,6 +320,15 @@ export function PaymentScreen() {
           { label: 'Account number', value: account },
           { label: 'Bank', value: bankName },
           { label: 'Amount', value: amount },
+          ...(feeQuote
+            ? [
+                { label: 'Transfer fee', value: feeQuote.fee },
+                ...(Number(feeQuote.levy) > 0
+                  ? [{ label: 'Government levy', value: feeQuote.levy }]
+                  : []),
+                { label: 'Total debit', value: feeQuote.total },
+              ]
+            : [{ label: 'Transfer fee', value: 'Calculating…' }]),
           ...(reviewNarration
             ? [{ label: 'Narration', value: reviewNarration }]
             : []),
@@ -536,6 +554,7 @@ export function PaymentScreen() {
           maxLength={11}
           value={nin}
           onChangeText={(v) => setNin(v.replace(/\D/g, ''))}
+          placeholder="Enter your 11-digit NIN"
         />
       ) : null}
       {error ? <Alert tone="danger">{error}</Alert> : null}
